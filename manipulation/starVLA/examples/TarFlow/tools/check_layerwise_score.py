@@ -1,8 +1,7 @@
 """Check of the layer-wise score recursion on a minimal multi-block flow (CPU, float64, a few seconds).
 
-Flow, encode order: x -> shallow[0] -> shallow[1] (reversed scan) -> shallow[2] -> deep (conditional) -> z ~ N(0, I),
-built from the repository's ShallowBlock; the conditional block stands in for the VLM deep block. All affine heads get
-random weights (they are zero = identity at init, where a wrong formula would also pass).
+The action head encodes x through its shallow blocks. A conditional block stands in for the VLM deep block.
+All affine heads get random weights (they are zero = identity at init, where a wrong formula would also pass).
 
 Decode order is the reverse. Along the decode every block hands (sample, score) to the next:
     s_out = J^T s_in + grad log|det J|,   J = d(block input) / d(block output)        (ShallowBlock.score)
@@ -11,19 +10,22 @@ starting from the base score s_z = -z: one forward and one backward per block. C
   * central differences of log p(x | condition);
   * a negative control: the same recursion without the log-det term (must NOT match).
 
-usage (starVLA root): python examples/TarFlow/tools/check_layerwise_score.py [--seed 0]
+usage (starVLA root): python examples/TarFlow/tools/check_layerwise_score.py [--seed 0] [--shallow-order RFR]
 """
 import argparse
+from types import SimpleNamespace
 
 import torch
 import torch.nn as nn
 
 torch.Tensor.float = torch.Tensor.double  # test only: the block code hard-codes an fp32 residual stream; run it in double
-from starVLA.model.modules.action_model.TarFlow_ActionHeader import LOG_2PI, ShallowBlock  # noqa: E402
+from starVLA.model.modules.action_model.TarFlow_ActionHeader import LOG_2PI, ShallowBlock, TarFlowActionHead  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--seed", type=int, default=0)
-torch.manual_seed(ap.parse_args().seed)
+ap.add_argument("--shallow-order", help="three scans in sampling order, e.g. RFR or FRF")
+args = ap.parse_args()
+torch.manual_seed(args.seed)
 B, K, D, H, CTX = 3, 16, 14, 128, 32
 
 
@@ -38,23 +40,30 @@ class CondBlock(ShallowBlock):
         return super()._start_token(batch_size) + self.ctx_in(self.ctx)[:, None]
 
 
-def make(cls, reverse):
-    blk = cls(D, K, H, 256, 2, reverse=reverse, sigma_floor=1e-4, eps=1e-6, rope_theta=512.0, sos_init_std=0.5)
+class ActionConfig(SimpleNamespace):
+    def get(self, key, default=None):
+        return getattr(self, key, default)
+
+
+action = ActionConfig(action_dim=D, action_horizon=K, shallow_hidden=H, shallow_ffn=256, shallow_layers=2,
+                      shallow_order=args.shallow_order, sos_init_std=0.5)
+head = TarFlowActionHead(SimpleNamespace(framework=SimpleNamespace(action_model=action)), H)
+deep = CondBlock(D, K, H, 256, 2, reverse=False, sigma_floor=1e-4, eps=1e-6, rope_theta=512.0, sos_init_std=0.5)
+encode = nn.ModuleList([*head.shallow, deep]).double().eval()
+for blk in encode:
     nn.init.normal_(blk.head.proj.weight, std=0.08)
     nn.init.normal_(blk.head.proj.bias, std=0.3)
-    return blk
-
-
-encode = nn.ModuleList([make(ShallowBlock, False), make(ShallowBlock, True), make(ShallowBlock, False), make(CondBlock, False)]).double().eval()
-encode[-1].ctx = torch.randn(B, CTX, dtype=torch.float64)
-decode = list(reversed(list(encode)))
+deep.ctx = torch.randn(B, CTX, dtype=torch.float64)
+decode = list(reversed(encode))
+order = "".join("R" if blk.reverse else "F" for blk in decode[1:])
+assert order == ("RFR" if args.shallow_order is None else "".join(args.shallow_order.split()).upper())
+print(f"Training: {order[::-1]} -> deep F | sampling: deep F -> {order}")
 
 
 def log_p(x):
-    logdet = 0.0
-    for blk in encode:
-        x, ld = blk(x)
-        logdet = logdet + ld
+    u, logdet = head.shallow_forward(x)
+    x, ld = deep(u)
+    logdet = logdet + ld
     return -0.5 * x.square().sum((1, 2)) - 0.5 * K * D * LOG_2PI + logdet
 
 

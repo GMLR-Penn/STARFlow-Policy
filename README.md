@@ -35,6 +35,20 @@ loss = -log p(x) = 0.5 |z|^2 - log|det dz/dx| + const        (per scalar)
   a fresh key/value cache. One **score-denoising (Tweedie) step** `x <- x + sigma^2 * grad_x log p(x | context)`
   refines the action proposal. Guided sampling also uses the conditional density for this correction.
 
+### Shallow scan order
+
+`shallow_order` assigns one temporal direction to each shallow block, listed from the deep block toward the actions.
+`F` scans from the first step to the last and `R` scans in reverse. Each block keeps its direction in both passes.
+Training visits the same blocks in reverse layer order when computing the likelihood.
+
+| Setting | Training (actions to noise) | Sampling (noise to actions) |
+|---|---|---|
+| Default `RFR` | R → F → R → deep F | deep F → R → F → R |
+| Original recipes `FRF` | F → R → F → deep F | deep F → F → R → F |
+
+Use `framework.action_model.shallow_order` in the manipulation YAMLs or `--shallow-order` in the G1 trainers.
+The supplied recipes pin `FRF` to reproduce the original runs. Use a new run directory when changing the order.
+
 ### Score denoising: `full` and `layerwise`
 
 The score `grad_x log p(x)` can be computed in two ways, selected by one option (`score_mode` in `manipulation/`,

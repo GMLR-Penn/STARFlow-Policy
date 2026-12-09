@@ -27,6 +27,7 @@ from supermimic.envs.mdp.motion_library import discover_npz  # noqa: E402
 from supermimic.kinematics.rotations import projected_gravity  # noqa: E402
 from supermimic.vla.obs import STATE_DIM, newest_frame_index  # noqa: E402
 from supermimic.vla.seq_data import QwenText  # noqa: E402
+from supermimic.vla.model import checkpoint_order  # noqa: E402
 from supermimic.vla.seq_model import SeqTarFlowVLA, SeqVLAConfig  # noqa: E402
 
 
@@ -39,7 +40,7 @@ def main(ckpt: Path, clips: list[str], out: Path, texts: list[str] | None = None
     otherwise the clip's generated caption ``text_source`` (short / medium / detailed). score: "full" | "layerwise"
     (how the denoising score is computed; layerwise only without guidance)."""
     ck = torch.load(ckpt, map_location=device, weights_only=False)
-    cfg = SeqVLAConfig(**ck["config"])
+    cfg = SeqVLAConfig(**{**ck["config"], "shallow_order": checkpoint_order(ck["config"])})
     model = SeqTarFlowVLA(cfg).to(device).eval()
     model.load_state_dict(ck["model"])
     if texts is None:

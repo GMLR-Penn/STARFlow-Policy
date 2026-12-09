@@ -34,6 +34,28 @@ INV_SOFTPLUS_ONE = math.log(math.e - 1.0)
 HEAD_DIM = 128
 
 
+def resolve_shallow_order(count: int, order: str | None = None) -> str:
+    """One scan per shallow block, in decode order. Alternate from reverse by default."""
+    if order is None:
+        order = ("RF" * count)[:count]
+    if not isinstance(order, str):
+        raise ValueError("shallow_order must be a string of F/R directions")
+    order = "".join(order.split()).upper()
+    if len(order) != count or set(order) - {"F", "R"}:
+        raise ValueError(f"shallow_order must contain {count} F/R directions, got {order!r}")
+    return order
+
+
+def checkpoint_order(config: dict, requested: str | None = None) -> str:
+    """Old checkpoints stored blocks in alternating F,R,... encoding order."""
+    count = config.get("shallow_blocks", 3)
+    saved = config.get("shallow_order", ("FR" * count)[:count][::-1])
+    order = resolve_shallow_order(count, saved)
+    if requested is not None and resolve_shallow_order(count, requested) != order:
+        raise ValueError(f"Requested shallow_order {requested!r} differs from checkpoint {order!r}")
+    return order
+
+
 @dataclass
 class VLAConfig:
     act_dim: int = 29
@@ -57,6 +79,10 @@ class VLAConfig:
     # previous-action dims (the last 29 of each 93-d obs frame) kept only in the newest `obs_action_frames` history
     # frames and zeroed in older ones; -1 = keep all, 0 = the policy sees no past action at all
     obs_action_frames: int = -1
+    shallow_order: str | None = None  # sampling order after the forward deep block
+
+    def __post_init__(self):
+        self.shallow_order = resolve_shallow_order(self.shallow_blocks, self.shallow_order)
 
     @property
     def heads(self) -> int:
@@ -267,6 +293,12 @@ class AFBlock(nn.Module):
 
 
 # ---------------------------------------------------------------- the policy
+def make_shallow_blocks(cfg: VLAConfig) -> nn.ModuleList:
+    # ModuleList indices follow encoding, the reverse of sampling.
+    return nn.ModuleList(AFBlock(cfg, cfg.shallow_layers, reverse=scan == "R", prefix=0)
+                         for scan in reversed(cfg.shallow_order))
+
+
 class TarFlowVLA(nn.Module):
     def __init__(self, cfg: VLAConfig):
         super().__init__()
@@ -274,7 +306,7 @@ class TarFlowVLA(nn.Module):
         self.text = nn.Linear(cfg.text_dim, cfg.hidden)
         self.null_text = nn.Parameter(torch.randn(cfg.hidden) * cfg.sos_init_std)  # always-present slot; the only condition token when dropped
         self.obs = nn.Linear(cfg.obs_dim, cfg.hidden)
-        self.shallow = nn.ModuleList(AFBlock(cfg, cfg.shallow_layers, reverse=i % 2 == 1, prefix=0) for i in range(cfg.shallow_blocks))
+        self.shallow = make_shallow_blocks(cfg)
         self.deep = AFBlock(cfg, cfg.deep_layers, reverse=False, prefix=1 + cfg.text_tokens + cfg.history)
         self.register_buffer("act_mean", torch.zeros(cfg.act_dim))
         self.register_buffer("act_std", torch.ones(cfg.act_dim))

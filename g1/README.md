@@ -54,6 +54,13 @@ tracker trained with the anchor observation (`--env.anchor-obs`): it does not dr
 does its student. For the text policy, two more passes with perturbations widen the state coverage:
 `--out data/vla_bc_aug1 --reset-noise --push-prob 0.5 --seed 7919` (and `aug2` with `--seed 15838`).
 
+## Shallow scan order
+
+Both trainers default to `RFR` after the forward deep block on fresh runs. Each letter gives the temporal scan
+of one shallow block in sampling order. Training visits those same blocks in reverse layer order. The commands
+below specify `--shallow-order FRF` for the reported models. Evaluation, resume and `--init-from` use the saved
+order, including the original order for checkpoints that predate the option.
+
 ## 3-point tracking
 
 The condition is the reference's head / left-wrist / right-wrist targets (position + 6D orientation) for the next 16
@@ -63,11 +70,11 @@ actions in the input the policy copies them and open-loop execution degrades.
 
 ```bash
 python scripts/vla/make_goal3.py --shard data/vla_bc/shard_0_pass0.pt          # per shard
-torchrun --standalone --nproc_per_node 4 scripts/vla/train_vla.py --data-dir data/vla_bc --out runs/g3_flow
+torchrun --standalone --nproc_per_node 4 scripts/vla/train_vla.py --data-dir data/vla_bc --out runs/g3_flow --shallow-order FRF
 MUJOCO_GL=egl python scripts/vla/eval_goal3.py --ckpt runs/g3_flow/ckpt_0100000.pt --clip-list CLIPS_7.txt --limit 512 --replan 1
 ```
 
-Defaults = the reported model: hidden 1024, shallow 3 × 2, deep 8 layers (177M parameters), sigma 0.1, lr 2e-4,
+Reported model: hidden 1024, shallow 3 × 2, deep 8 layers (177M parameters), sigma 0.1, lr 2e-4,
 100k steps at 4 GPUs × 512 windows, EMA weights. `eval_goal3.py` reports the fall rate and the 3-point error in the
 body's own heading frame and in the world frame; `--replan N` executes N actions per sampled chunk, `--score layerwise`
 switches the score computation.
@@ -102,17 +109,18 @@ python scripts/text/merge_captions.py paraphrases --parts "data/text/para_*.json
 python scripts/text/build_segment_table.py --out data/text/segments.pt
 # policy
 python scripts/vla/build_seq_store.py --dirs data/vla_bc data/vla_bc_aug1 data/vla_bc_aug2 --out data/seq_store
-torchrun --standalone --nproc_per_node 8 scripts/vla/train_seq_vla.py --store-dir data/seq_store --out runs/seq_vla
+torchrun --standalone --nproc_per_node 8 scripts/vla/train_seq_vla.py --store-dir data/seq_store --out runs/seq_vla --shallow-order FRF
 MUJOCO_GL=egl python scripts/vla/seq_rollout.py --ckpt runs/seq_vla/ckpt_0060000.pt --clips CLIP_A CLIP_B \
     --texts "walk forward and turn left" "jump twice" --out runs/seq_vla/rollouts
 ```
 
-Defaults = the reported model: hidden 1536, shallow 3 × 2, deep 12 layers (512M parameters), sigma 0.1, lr 2e-4,
+Reported model: hidden 1536, shallow 3 × 2, deep 12 layers (512M parameters), sigma 0.1, lr 2e-4,
 8 GPUs × 4 packed sequences. The captions are grounded: `motion_facts.py` measures travel, turns, jumps, crouches, kicks
 and hand motion from the reference, and the language model may only use the human descriptions and these observations.
 The reported model was trained in two stages: the first 20k steps of a whole-clip run on the un-augmented pass
-(`--steps 100000 --p-segment 0 --max-steps 750 --text-len 96`, stopped at 20k), then 60k steps with the defaults and
-`--init-from` that checkpoint (fresh optimizer and schedule); a single run with the defaults is the simple route. In closed loop the policy replans every step (`--replan 1`).
+(`--shallow-order FRF --steps 100000 --p-segment 0 --max-steps 750 --text-len 96`, stopped at 20k), then 60k steps
+with `--init-from` that checkpoint, retaining `FRF` with a fresh optimizer and schedule. In closed loop the policy
+replans every step (`--replan 1`).
 
 The paper evaluates guidance scales 2 and 3 at seeds 0 and 1 using the generated short captions for 250 clips
 (200 training clips and 50 clips with held-out motion names). Given a file containing those clip names, one per line,

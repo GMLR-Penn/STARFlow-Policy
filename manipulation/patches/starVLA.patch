@@ -197,6 +197,18 @@
              # Get video properties
              time_base = float(stream.time_base)
              fps = float(stream.average_rate) if stream.average_rate else float(stream.guessed_rate)
+--- a/starVLA/model/framework/share_tools.py
++++ b/starVLA/model/framework/share_tools.py
+@@ -386,5 +386,9 @@
+             # Normalise legacy / pre-v0.21 configs to current schema (idempotent).
+             apply_config_compat(ocfg)
+             global_cfg = OmegaConf.to_container(ocfg, resolve=True)
++            if global_cfg.get("framework", {}).get("name") == "QwenTarFlow":
++                from starVLA.model.modules.action_model.TarFlow_ActionHeader import checkpoint_order
++                action = global_cfg["framework"]["action_model"]
++                action["shallow_order"] = checkpoint_order(action)
+         except Exception as e:
+             overwatch.error(f"❌ Failed to load YAML config `{config_yaml}`: {e}")
 --- a/starVLA/training/train_starvla.py
 +++ b/starVLA/training/train_starvla.py
 @@ -420,7 +420,8 @@
@@ -223,6 +235,14 @@
  
      def _finalize_training(self):
          """Training end processing."""
+@@ -475,4 +477,7 @@
+     output_dir = setup_directories(cfg=cfg)
++    if cfg.framework.name == "QwenTarFlow":
++        from starVLA.model.modules.action_model.TarFlow_ActionHeader import restore_training_order
++        restore_training_order(cfg, output_dir)
+     vla = build_framework(cfg)
+     vla_train_dataloader = prepare_data(cfg=cfg, accelerator=accelerator, output_dir=output_dir)
+     optimizer, lr_scheduler = setup_optimizer_and_scheduler(model=vla, cfg=cfg)
 diff --git a/examples/simBenchmarks/Robocasa_tabletop/eval_files/batch_eval_args.sh b/examples/simBenchmarks/Robocasa_tabletop/eval_files/batch_eval_args.sh
 index 177eb45..d68c8ba 100644
 --- a/examples/simBenchmarks/Robocasa_tabletop/eval_files/batch_eval_args.sh

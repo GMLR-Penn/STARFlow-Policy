@@ -3,10 +3,10 @@ per GPU).
 
 Recipe: AdamW lr 2e-4, betas (0.9, 0.95), weight decay 0, grad clip 1.0, 500 warmup steps then cosine to 10 % of the
 peak over exactly this run's steps, bf16 autocast (affine parameters in fp32), EMA of the weights for evaluation.
-Defaults = the reported model: hidden 1024, shallow 3 x 2, deep 8, sigma 0.1, 16 goal frames, no past action in the
+Reported model: hidden 1024, shallow 3 x 2, deep 8, sigma 0.1, 16 goal frames, no past action in the
 observation history (obs_action_frames 0), 100k steps at 4 GPUs x batch 512.
 
-  torchrun --standalone --nproc_per_node 4 scripts/vla/train_vla.py --data-dir data/vla_bc --out runs/g3_flow
+  torchrun --standalone --nproc_per_node 4 scripts/vla/train_vla.py --data-dir data/vla_bc --out runs/g3_flow --shallow-order FRF
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import tyro
 from torch import nn
 
 from supermimic.vla.data import Goal3Windows
-from supermimic.vla.model import LADDER, TarFlowVLA, VLAConfig
+from supermimic.vla.model import LADDER, TarFlowVLA, VLAConfig, checkpoint_order
 
 
 class NLL(nn.Module):
@@ -42,8 +42,9 @@ def main(data_dir: Path, out: Path, shards: str = "shard_*_pass0.pt", hidden: in
          batch: int = 512, lr: float = 2e-4, warmup: int = 500, min_lr_factor: float = 0.1, sigma: float = 0.1,
          shallow_layers: int = 2, chunk: int = 16, goal_frames: int = 16, obs_action_frames: int = 0,
          ema_decay: float = 0.9999, grad_checkpoint: bool = True, log_every: int = 50, check_every: int = 1000,
-         ckpt_every: int = 1000, resume: bool = True, seed: int = 0) -> None:
-    """batch = windows per GPU. obs_action_frames: history frames that keep their previous-action term (0 = none)."""
+         ckpt_every: int = 1000, resume: bool = True, seed: int = 0, shallow_order: str | None = None) -> None:
+    """batch = windows per GPU. obs_action_frames: history frames that keep their previous-action term (0 = none).
+    shallow_order: shallow scans after the deep block (RFR on fresh runs, saved order on resume)."""
     ddp = "WORLD_SIZE" in os.environ
     if ddp:
         dist.init_process_group("nccl")
@@ -57,7 +58,12 @@ def main(data_dir: Path, out: Path, shards: str = "shard_*_pass0.pt", hidden: in
 
     files = sorted(data_dir.glob(shards))
     data = Goal3Windows(files, chunk=chunk, goal_frames=goal_frames, device=device, seed=seed + rank)
-    cfg = VLAConfig(**LADDER[hidden], sigma=sigma, shallow_layers=shallow_layers, grad_checkpoint=grad_checkpoint, chunk=chunk,
+    ck_path = out / "ckpt_latest.pt"
+    ck = torch.load(ck_path, map_location=device, weights_only=False) if resume and ck_path.exists() else None
+    if ck is not None:
+        shallow_order = checkpoint_order(ck["config"], shallow_order)
+    cfg = VLAConfig(**LADDER[hidden], sigma=sigma, shallow_layers=shallow_layers, shallow_order=shallow_order,
+                    grad_checkpoint=grad_checkpoint, chunk=chunk,
                     text_dim=27, text_tokens=goal_frames, obs_action_frames=obs_action_frames)
     model = TarFlowVLA(cfg).to(device)
     model.act_mean.copy_(data.act_mean)
@@ -67,20 +73,19 @@ def main(data_dir: Path, out: Path, shards: str = "shard_*_pass0.pt", hidden: in
     ema.load_state_dict(model.state_dict())
     ema.requires_grad_(False)
     step = 0
-    ck_path = out / "ckpt_latest.pt"
-    if resume and ck_path.exists():
-        ck = torch.load(ck_path, map_location=device, weights_only=False)
+    if ck is not None:
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["opt"])
         ema.load_state_dict(ck["ema"])
         step = ck["step"]
         print(f"[rank {rank}] resumed at step {step}", flush=True)
+    del ck
     net = NLL(model)
     if ddp:
         net = nn.parallel.DistributedDataParallel(net, device_ids=[torch.cuda.current_device()])
     if rank == 0:
         n_params = sum(p.numel() for p in model.parameters())
-        print(f"params {n_params / 1e6:.1f}M | hidden {cfg.hidden} deep {cfg.deep_layers} shallow {cfg.shallow_blocks}x{cfg.shallow_layers} | "
+        print(f"params {n_params / 1e6:.1f}M | hidden {cfg.hidden} deep {cfg.deep_layers} shallow {cfg.shallow_blocks}x{cfg.shallow_layers} {cfg.shallow_order} | "
               f"world {world} | batch/rank {batch} -> {batch * world * cfg.chunk / 1e3:.0f}k action tokens/step | steps {steps}", flush=True)
         (out / "config.json").write_text(json.dumps({"vla": asdict(cfg), "steps": steps, "batch": batch, "world": world, "lr": lr,
                                                      "warmup": warmup, "min_lr_factor": min_lr_factor, "data": [str(f) for f in files]}, indent=1))

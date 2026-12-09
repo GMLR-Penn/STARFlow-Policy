@@ -1,11 +1,11 @@
 """Train the sequence-packed TarFlow policy (text -> action) on the BC store (single node, torchrun DDP).
 
 Recipe: AdamW lr 2e-4, betas (0.9, 0.95), weight decay 0, grad clip 1.0, 500 warmup steps then cosine to 10 % of the
-peak, bf16 autocast, EMA. Defaults = the reported model: hidden 1536 (12 deep layers), packed sequences of 8 text slots
+peak, bf16 autocast, EMA. Reported model: hidden 1536 (12 deep layers), packed sequences of 8 text slots
 x 208 tokens + 2048 states + 240 chunks x 16, half of the units whole clips and half single temporal segments, texts
 human 25 / short 15 / medium 20 / detailed 40 %, 10 % text dropout, 8 GPUs x 4 sequences.
 
-  torchrun --standalone --nproc_per_node 8 scripts/vla/train_seq_vla.py --store-dir data/seq_store --out runs/seq_vla
+  torchrun --standalone --nproc_per_node 8 scripts/vla/train_seq_vla.py --store-dir data/seq_store --out runs/seq_vla --shallow-order FRF
 
 Held-out check: clips whose action name (clip name without take / actor / mirror suffix) hashes into the last
 ``val_frac`` are never trained on; their packed NLL is reported every ``check_every`` steps.
@@ -27,7 +27,7 @@ import torch.distributed as dist
 import torch.nn as nn
 import tyro
 
-from supermimic.vla.model import LADDER
+from supermimic.vla.model import LADDER, checkpoint_order
 from supermimic.vla.seq_data import ClipStore, ClipTexts, QwenText, SeqPacker, pad_texts
 from supermimic.vla.seq_model import SeqTarFlowVLA, SeqVLAConfig, block_mask
 
@@ -56,9 +56,10 @@ def main(store_dir: Path, out: Path, texts: Path = Path("data/text/texts.pt"), c
          p_human: float = 0.5, text_dropout: float = 0.1, slots: int = 8, text_len: int = 208, state_len: int = 2048, chunks: int = 240,
          p_segment: float = 0.5, dynamic_weight: float = 1.0, kind_weights: tuple[float, float, float, float] = (0.25, 0.15, 0.20, 0.40),
          p_duration: float = 0.5, val_frac: float = 0.02, val_batches: int = 8, log_every: int = 50, check_every: int = 1000,
-         ckpt_every: int = 1000, resume: bool = True, init_from: Path | None = None, seed: int = 0) -> None:
+         ckpt_every: int = 1000, resume: bool = True, init_from: Path | None = None, seed: int = 0, shallow_order: str | None = None) -> None:
     """batch = packed sequences per GPU. p_segment: fraction of packed units that are single temporal segments (cut by
-    time, own segment text). init_from: warm start (weights + EMA) with a fresh optimizer and schedule."""
+    time, own segment text). init_from: warm start (weights + EMA) with a fresh optimizer and schedule.
+    shallow_order: shallow scans after the deep block (RFR on fresh runs, saved order on resume)."""
     ddp = "WORLD_SIZE" in os.environ
     if ddp:
         dist.init_process_group("nccl")
@@ -80,7 +81,14 @@ def main(store_dir: Path, out: Path, texts: Path = Path("data/text/texts.pt"), c
     if not train_ids:
         raise ValueError("The action-name split contains no training clips")
     tx = ClipTexts(texts, captions, paraphrases, kind_weights=kind_weights, max_tokens=text_len - 1)
-    cfg = SeqVLAConfig(**LADDER[hidden], shallow_layers=shallow_layers, sigma=sigma, slots=slots, text_len=text_len, state_len=state_len, chunks=chunks)
+    ck_path = out / "ckpt_latest.pt"
+    resuming = resume and ck_path.exists()
+    source = ck_path if resuming else init_from
+    ck = torch.load(source, map_location=device, weights_only=False) if source is not None else None
+    if ck is not None:
+        shallow_order = checkpoint_order(ck["config"], shallow_order)
+    cfg = SeqVLAConfig(**LADDER[hidden], shallow_layers=shallow_layers, shallow_order=shallow_order,
+                       sigma=sigma, slots=slots, text_len=text_len, state_len=state_len, chunks=chunks)
     seg_table = torch.load(segments, weights_only=False) if (segments and p_segment > 0) else None
     packer = SeqPacker(store, tx, cfg, seed=seed + 1000 * rank, gap_max=gap_max, p_human=p_human, text_dropout=text_dropout, clip_ids=train_ids,
                        segments=seg_table, p_segment=p_segment, dynamic_weight=dynamic_weight, max_steps=max_steps, p_duration=p_duration)
@@ -89,15 +97,11 @@ def main(store_dir: Path, out: Path, texts: Path = Path("data/text/texts.pt"), c
     model = SeqTarFlowVLA(cfg).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.0)
     step = 0
-    ck_path = out / "ckpt_latest.pt"
-    ck = None
-    if resume and ck_path.exists():
-        ck = torch.load(ck_path, map_location=device, weights_only=False)
+    if resuming:
         opt.load_state_dict(ck["opt"])
         step = ck["step"]
         print(f"[rank {rank}] resumed at step {step}", flush=True)
     elif init_from is not None:
-        ck = torch.load(init_from, map_location=device, weights_only=False)
         print(f"[rank {rank}] initialised from {init_from} (step {ck.get('step', '?')}), fresh optimizer", flush=True)
     if ck is not None:
         model.load_state_dict(ck["model"])  # retain the checkpoint's normalization on resume and across training stages
@@ -113,7 +117,7 @@ def main(store_dir: Path, out: Path, texts: Path = Path("data/text/texts.pt"), c
     del ck
     if rank == 0:
         n_params = sum(p.numel() for p in model.parameters())
-        print(f"params {n_params / 1e6:.1f}M | hidden {cfg.hidden} deep {cfg.deep_layers} shallow {cfg.shallow_blocks}x{cfg.shallow_layers} | "
+        print(f"params {n_params / 1e6:.1f}M | hidden {cfg.hidden} deep {cfg.deep_layers} shallow {cfg.shallow_blocks}x{cfg.shallow_layers} {cfg.shallow_order} | "
               f"seq {cfg.seq_len} tokens x {batch} x {world} | clips train {len(train_ids)} val {len(val_ids)} | steps {steps}", flush=True)
         (out / "config.json").write_text(json.dumps({"seq_vla": asdict(cfg), "steps": steps, "batch": batch, "world": world, "lr": lr,
                                                      "warmup": warmup, "min_lr_factor": min_lr_factor, "max_steps": max_steps, "gap_max": gap_max,

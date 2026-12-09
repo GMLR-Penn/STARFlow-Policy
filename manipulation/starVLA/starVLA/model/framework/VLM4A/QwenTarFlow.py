@@ -57,6 +57,7 @@ class QwenTarFlowDefaultConfig:
             "action_horizon": 16,
             # shallow blocks: 3 blocks x 3 layers, head_dim 128, SwiGLU 8/3 h
             "shallow_blocks": 3,
+            "shallow_order": None,  # alternate R, F, ... after the forward deep block
             "shallow_layers": 3,
             "shallow_hidden": 1024,
             "shallow_ffn": 2736,

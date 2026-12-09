@@ -22,7 +22,7 @@ from supermimic.envs.mdp.motion_library import discover_npz
 from supermimic.envs.tracking_env_cfg import TRACKED_BODIES
 from supermimic.kinematics.rotations import heading_yaw, projected_gravity, wrap_to_pi
 from supermimic.vla.goal3 import BODIES, goal3w_features, world_points
-from supermimic.vla.model import TarFlowVLA, VLAConfig
+from supermimic.vla.model import TarFlowVLA, VLAConfig, checkpoint_order
 from supermimic.vla.obs import unflatten_history
 
 B_PELVIS = TRACKED_BODIES.index("pelvis")
@@ -44,7 +44,7 @@ def main(ckpt: Path, clip_list: Path, npz_dir: Path = Path("data/npz/bones_seed"
     files = [str(f) for f in discover_npz(npz_dir, names=names)]
     assert len(files) == len(names)
     ck = torch.load(ckpt, map_location=device, weights_only=False)
-    pcfg = VLAConfig(**ck["config"])
+    pcfg = VLAConfig(**{**ck["config"], "shallow_order": checkpoint_order(ck["config"])})
     if not 1 <= replan <= pcfg.chunk:
         raise ValueError(f"replan must be between 1 and the chunk length ({pcfg.chunk})")
     policy = TarFlowVLA(pcfg).to(device).eval()

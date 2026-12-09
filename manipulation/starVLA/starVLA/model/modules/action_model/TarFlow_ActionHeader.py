@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 
 import torch
 import torch.nn as nn
@@ -154,6 +155,54 @@ class ShallowBlock(nn.Module):
         return s_x
 
 
+def resolve_shallow_order(count: int, order: str | None = None) -> str:
+    """One scan per shallow block, in decode order. Alternate from reverse by default."""
+    if order is None:
+        order = ("RF" * count)[:count]
+    if not isinstance(order, str):
+        raise ValueError("shallow_order must be a string of F/R directions")
+    order = "".join(order.split()).upper()
+    if len(order) != count or set(order) - {"F", "R"}:
+        raise ValueError(f"shallow_order must contain {count} F/R directions, got {order!r}")
+    return order
+
+
+def checkpoint_order(action_model) -> str:
+    """Before shallow_order, blocks alternated F,R,... in encoding order."""
+    count = int(action_model.get("shallow_blocks", 3))
+    return resolve_shallow_order(count, action_model.get("shallow_order", ("FR" * count)[:count][::-1]))
+
+
+def restore_training_order(cfg, output_dir: Path) -> None:
+    """Resolve checkpoint scans before starVLA overwrites the run's config files."""
+    from omegaconf import OmegaConf
+
+    steps = any((output_dir / "checkpoints").glob("steps_*"))
+    final = any((output_dir / "final_model" / f).is_file() for f in ("pytorch_model.pt", "model.safetensors"))
+    runs = [output_dir] if steps or final else []
+    source = cfg.trainer.get("pretrained_checkpoint")
+    modules = cfg.trainer.get("reload_modules")
+    # The trainer prefers auto-resume, then falls back to an explicit warm start.
+    if source and not (steps and cfg.trainer.get("is_resume", False)):
+        if not modules or any(m.strip() == "action_model" or m.strip().startswith("action_model.shallow") for m in modules.split(",")):
+            runs.append(Path(source).resolve().parent.parent)
+
+    for run in runs:
+        action = cfg.framework.action_model
+        path = next((run / name for name in ("config.yaml", "config.full.yaml") if (run / name).is_file()), None)
+        if path is None:
+            if run == output_dir and action.get("shallow_order") is None:
+                raise ValueError(f"Missing config for {run}. Specify shallow_order to restore the run.")
+            continue
+        framework = OmegaConf.load(path).framework
+        if framework.get("name") != "QwenTarFlow":
+            continue
+        saved = checkpoint_order(framework.action_model)
+        if action.get("shallow_order") is not None and resolve_shallow_order(len(saved), action.shallow_order) != saved:
+            raise ValueError(f"Existing run uses shallow_order={saved}. Choose a new run_id to change it.")
+        action.shallow_order = saved
+
+
 class TarFlowActionHead(nn.Module):
     """Everything of the flow except the VLM deep block; lives under ``framework.action_model`` (action-head LR group)."""
 
@@ -165,11 +214,14 @@ class TarFlowActionHead(nn.Module):
         floor, eps = float(a.get("sigma_floor", 1e-4)), float(a.get("norm_eps", 1e-6))
         hidden = int(a.get("shallow_hidden", 1024))
         ffn = int(a.get("shallow_ffn", 2736))
+        order = resolve_shallow_order(int(a.get("shallow_blocks", 3)), a.get("shallow_order"))
+        a.shallow_order = order  # Save the resolved order in the run's config.yaml.
+        # ModuleList indices follow encoding, the reverse of sampling.
         self.shallow = nn.ModuleList(
-            ShallowBlock(self.dim, self.chunk, hidden, ffn, int(a.get("shallow_layers", 3)), reverse=i % 2 == 1,
+            ShallowBlock(self.dim, self.chunk, hidden, ffn, int(a.get("shallow_layers", 3)), reverse=scan == "R",
                          sigma_floor=floor, eps=eps, rope_theta=float(a.get("rope_theta", 512.0)),
                          sos_init_std=float(a.get("sos_init_std", 0.02)))
-            for i in range(int(a.get("shallow_blocks", 3)))
+            for scan in reversed(order)
         )
         self.deep_in = nn.Linear(self.dim, vlm_hidden)
         self.deep_sos = nn.Parameter(torch.randn(vlm_hidden) * float(a.get("sos_init_std", 0.02)))

@@ -31,7 +31,7 @@ import torch.nn.functional as F
 from torch import Tensor
 from torch.nn.attention.flex_attention import BlockMask, create_block_mask, flex_attention
 
-from supermimic.vla.model import HEAD_DIM, AffineHead, AFBlock, Layer, VLAConfig, apply_rope, guided
+from supermimic.vla.model import HEAD_DIM, AffineHead, Layer, VLAConfig, apply_rope, guided, make_shallow_blocks, resolve_shallow_order
 
 LOG_2PI = math.log(2 * math.pi)
 TEXT, STATE, ACTION, PAD = 0, 1, 2, 3
@@ -61,6 +61,10 @@ class SeqVLAConfig:
     text_len: int = 208  # tokens per text slot incl. the null token; longer texts are skipped, never truncated
     state_len: int = 2048
     chunks: int = 240
+    shallow_order: str | None = None  # sampling order after the forward deep block
+
+    def __post_init__(self):
+        self.shallow_order = resolve_shallow_order(self.shallow_blocks, self.shallow_order)
 
     @property
     def heads(self) -> int:
@@ -71,7 +75,8 @@ class SeqVLAConfig:
         return self.slots * self.text_len + self.state_len + self.chunks * self.chunk
 
     def vla(self) -> VLAConfig:  # for the reused TarFlowVLA pieces (Layer, AFBlock, AffineHead)
-        return VLAConfig(act_dim=self.act_dim, chunk=self.chunk, hidden=self.hidden, ffn_dim=self.ffn_dim, shallow_layers=self.shallow_layers,
+        return VLAConfig(act_dim=self.act_dim, chunk=self.chunk, hidden=self.hidden, ffn_dim=self.ffn_dim,
+                         shallow_blocks=self.shallow_blocks, shallow_layers=self.shallow_layers, shallow_order=self.shallow_order,
                          deep_layers=self.deep_layers, sigma=self.sigma, sigma_floor=self.sigma_floor, sos_init_std=self.sos_init_std,
                          rope_theta=self.rope_theta, norm_eps=self.norm_eps, grad_checkpoint=False)
 
@@ -153,7 +158,7 @@ class SeqTarFlowVLA(nn.Module):
         self.layers = nn.ModuleList(SeqLayer(v) for _ in range(cfg.deep_layers))
         self.norm = nn.RMSNorm(h, eps=cfg.norm_eps)
         self.head = AffineHead(v)
-        self.shallow = nn.ModuleList(AFBlock(v, cfg.shallow_layers, reverse=i % 2 == 1, prefix=0) for i in range(cfg.shallow_blocks))
+        self.shallow = make_shallow_blocks(v)
         for name, d in (("act", cfg.act_dim), ("state", cfg.state_dim)):
             self.register_buffer(f"{name}_mean", torch.zeros(d))
             self.register_buffer(f"{name}_std", torch.ones(d))

@@ -50,6 +50,11 @@ instruction dropout of 0.05, and AdamW with betas (0.9, 0.95), 5k warm-up steps 
 eight GPUs. The RoboDojo recipe adds thought supervision and memory, uses min-max scaling for all 14 coordinates,
 and trains for 150k steps. The upstream RoboDojo QwenOFT recipe uses q99 scaling and trains for 100k steps.
 
+**Shallow scan order.** The four YAMLs explicitly use `framework.action_model.shallow_order: FRF` to reproduce
+the original runs. For a fresh run, set it to `RFR` (the default when omitted) and choose a new `run_id`.
+The letters specify forward or reverse time scans starting at the block next to the VLM. Likelihood training
+traverses the same blocks from the action side. The server restores the original order for old checkpoint configs.
+
 **Action statistics.** The flow standardises the loader's output per coordinate. RoboTwin uses min-max scaling for
 joints and binary grippers. The additional means and standard deviations are stored in the checkpoint as buffers.
 GR1, clean RoboTwin and RoboDojo ship their statistics. Before training the clean + randomized RoboTwin recipe, generate
@@ -162,7 +167,8 @@ The label builder uses joint states, forward kinematics and gripper events to de
 |---|---|
 | `examples/simBenchmarks/Robocasa_tabletop/eval_files/batch_eval_args.sh` | forwards the requested CFG scale to each server, separates output by scale, and propagates client failures |
 | `examples/simBenchmarks/Robotwin/eval_files/{run_policy_server,eval}.sh` | resolves the installed starVLA root for the server and simulator client |
-| `starVLA/training/train_starvla.py` | adds a framework's `aux_loss` (the thought cross-entropy) to the loss; logs `text_loss` |
+| `starVLA/training/train_starvla.py` | includes thought cross-entropy, logs `text_loss` and restores the existing run's shallow order before training |
+| `starVLA/model/framework/share_tools.py` | restores the original shallow order for older QwenTarFlow checkpoints |
 | `starVLA/dataloader/gr00t_lerobot/datasets.py` | `reasoning_labels`: adds `thought` and `memory` to every sample |
 | `starVLA/dataloader/gr00t_lerobot/data_config.py`, `mixtures.py` | data config and mixture `robodojo` (all 14 dims min-max normalised) |
 | `starVLA/dataloader/gr00t_lerobot/video.py` | one decoder thread per video (AV1 videos, many loader workers) |
