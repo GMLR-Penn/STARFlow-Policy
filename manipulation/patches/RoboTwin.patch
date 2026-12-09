@@ -1,0 +1,28 @@
+--- a/script/eval_policy.py
++++ b/script/eval_policy.py
+@@ -159,7 +159,9 @@
+ 
+     st_seed = 100000 * (1 + seed)
+     suc_nums = []
+-    test_num = 100
++    test_num = int(os.environ.get("ROBOTWIN_TEST_EPISODES", 100))
++    if test_num <= 0:
++        raise ValueError("ROBOTWIN_TEST_EPISODES must be positive")
+     topk = 1
+ 
+     model = get_model(usr_args)
+@@ -327,11 +329,14 @@
+ def parse_args_and_config():
+     parser = argparse.ArgumentParser()
+     parser.add_argument("--config", type=str, required=True)
++    parser.add_argument("--policy_ckpt_path", type=str)
+     parser.add_argument("--overrides", nargs=argparse.REMAINDER)
+     args = parser.parse_args()
+ 
+     with open(args.config, "r", encoding="utf-8") as f:
+         config = yaml.safe_load(f)
++    if args.policy_ckpt_path is not None:
++        config["policy_ckpt_path"] = args.policy_ckpt_path
+ 
+     # Parse overrides
+     def parse_override_pairs(pairs):

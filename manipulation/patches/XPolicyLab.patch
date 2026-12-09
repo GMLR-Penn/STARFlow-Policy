@@ -1,0 +1,54 @@
+--- a/policy/starVLA/model.py
++++ b/policy/starVLA/model.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++import re
+ import sys
+ from pathlib import Path
+ from typing import Any
+@@ -143,6 +144,11 @@
+                 expected_pi_v3_forward=expected_pi_v3_forward,
+             )
+ 
++        # Reasoning policies (QwenTarFlow with framework.action_model.reasoning) write a thought
++        # "State: ... Done: <memory>. Plan: ..." before acting. The Done line is the policy's memory: the
++        # client keeps it per env, sends it with the next query and clears it when an episode starts.
++        self.memory_by_env: dict[int, str] = {}
++
+         self.obs_by_env: dict[int, dict[str, Any]] = {}
+         self.action_chunks_by_env: dict[int, np.ndarray] = {}
+         self.step_by_env: dict[int, int] = {}
+@@ -206,8 +212,9 @@
+         if env_idx not in self.obs_by_env:
+             raise AssertionError("update_obs must be called before get_action.")
+ 
++        example = {**self.obs_by_env[env_idx], "memory": self.memory_by_env.get(env_idx, "nothing")}
+         vla_input = {
+-            "examples": [self.obs_by_env[env_idx]],
++            "examples": [example],
+             "do_sample": False,
+             "use_ddim": self.use_ddim,
+             "num_ddim_steps": self.num_ddim_steps,
+@@ -217,6 +224,13 @@
+         response = self.client.predict_action(vla_input)
+         if not response.get("ok", False):
+             raise RuntimeError(f"StarVLA inference failed: {response.get('error', response)}")
++        thoughts = response["data"].get("thoughts")
++        if thoughts:  # the memory = the thought's "Done: ..." line, up to "Plan:" or the end
++            thought = thoughts[0].strip()
++            m = re.search(r"Done:\s*(.*?)\.\s*(?:Plan:|$)", thought[max(thought.rfind("Done:"), 0):], flags=re.S)
++            if m:  # a thought without a parsable Done line keeps the previous memory
++                self.memory_by_env[env_idx] = " ".join(m.group(1).split())
++            print(f"[think] env {env_idx} step {self.step_by_env.get(env_idx, 0)}: {thought}", flush=True)
+         return np.asarray(response["data"]["actions"][0], dtype=np.float32)
+ 
+     def _next_action_vector(self, env_idx: int) -> np.ndarray:
+@@ -251,6 +265,7 @@
+         ]
+ 
+     def reset(self):
++        self.memory_by_env.clear()
+         self.obs_by_env.clear()
+         self.action_chunks_by_env.clear()
+         self.step_by_env.clear()

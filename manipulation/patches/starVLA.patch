@@ -1,0 +1,396 @@
+--- a/deployment/model_server/policy_norm_processor.py
++++ b/deployment/model_server/policy_norm_processor.py
+@@ -354,6 +354,37 @@
+     def transform(self) -> ComposedModalityTransform:
+         return self._transform
+ 
++    @property
++    def env_vector_order(self):
++        """The data config's env_vector_order (or None): the index list that takes an env-order state or action vector
++        to the data config's key order. Set by configs whose clients speak the env's order (RoboDojo)."""
++        return getattr(self._data_config, "env_vector_order", None)
++
++    def apply_state(self, state: np.ndarray) -> np.ndarray:
++        """Normalize a raw proprioceptive state with the training-time transforms. state: (T, D) or (D,), D = the sum
++        of the state keys' dims, in the data config's key order. Returns the same rank."""
++        state_arr = np.array(state, dtype=np.float32, copy=True)
++        original_ndim = state_arr.ndim
++        if state_arr.ndim == 1:
++            state_arr = state_arr[None, :]
++        if state_arr.ndim != 2:
++            raise ValueError(f"Expected state shape (T, D) or (D,), got {state_arr.shape}")
++        data, cursor = {}, 0
++        for full_key in self._state_keys:
++            dim_k = self._state_key_dims.get(full_key, 1)
++            data[full_key] = state_arr[..., cursor : cursor + dim_k]
++            cursor += dim_k
++        if cursor != state_arr.shape[-1]:
++            raise ValueError(f"Sum of per-key dims ({cursor}) != state_dim ({state_arr.shape[-1]}). "
++                             f"state_keys={self._state_keys}, state_key_dims={self._state_key_dims}")
++        out = self._transform.apply(data)
++        parts = []
++        for full_key in self._state_keys:
++            v = out[full_key]
++            parts.append(np.asarray(v.detach().cpu().numpy() if isinstance(v, torch.Tensor) else v, dtype=np.float32))
++        normalized = np.concatenate(parts, axis=-1)
++        return normalized[0] if original_ndim == 1 else normalized
++
+     # ------------------------------------------------------------------
+     # Inverse path (model output → env action)
+     # ------------------------------------------------------------------
+--- a/deployment/model_server/policy_wrapper.py
++++ b/deployment/model_server/policy_wrapper.py
+@@ -26,6 +26,7 @@
+ 
+ import numpy as np
+ import torch
++from omegaconf import OmegaConf
+ 
+ from starVLA.model.framework.base_framework import baseframework, merge_config_overrides
+ from starVLA.model.framework.share_tools import read_mode_config
+@@ -67,6 +68,11 @@
+         framework = baseframework.from_pretrained(self._ckpt_path, config_overrides=config_overrides)
+         if use_bf16:
+             framework = framework.to(torch.bfloat16)
++        elif OmegaConf.select(framework.config, "framework.action_model.decode_fp32", default=False):
++            # float32 serving (--config_override framework.action_model.decode_fp32=true, no --use_bf16): the backbone is
++            # built in bf16 and the checkpoints store the bf16-trained weights, so the values are the trained ones; only
++            # the arithmetic of the decode changes
++            framework = framework.float()
+         framework = framework.to(device).eval()
+         self._framework = framework
+ 
+@@ -187,6 +193,16 @@
+                 )
+         proc = self._get_processor(effective_key)
+ 
++        # Data configs with env_vector_order (RoboDojo): the client sends the raw env state and takes actions in the
++        # env's own dim order; the server reorders to the training key order, normalizes the state with the training
++        # transforms, and reorders the un-normalized actions back. Other configs: states pass through unchanged.
++        order = proc.env_vector_order
++        if order is not None:
++            examples = [dict(ex) for ex in examples]
++            for ex in examples:
++                if ex.get("state") is not None:
++                    ex["state"] = proc.apply_state(np.asarray(ex["state"], dtype=np.float32)[..., order])
++
+         out = self._framework.predict_action(examples=examples, **kwargs)
+         normalized = np.asarray(out["normalized_actions"])  # (B, T, D)
+ 
+@@ -194,4 +210,9 @@
+             [proc.unapply_actions(normalized[b]) for b in range(normalized.shape[0])],
+             axis=0,
+         )
+-        return {"actions": unnorm}
++        if order is not None:
++            unnorm = unnorm[..., np.argsort(np.asarray(order))]
++        res = {"actions": unnorm}
++        if "thoughts" in out:  # reasoning frameworks: the generated thought of every example
++            res["thoughts"] = list(out["thoughts"])
++        return res
+--- a/starVLA/dataloader/gr00t_lerobot/data_config.py
++++ b/starVLA/dataloader/gr00t_lerobot/data_config.py
+@@ -995,6 +995,27 @@
+ 
+         return ComposedModalityTransform(transforms=transforms)
+ 
++
++class RoboDojoDataConfig(AgilexData50Config):
++    """RoboDojo (ARX X5 dual arm, LeRobot v2.1 RoboDojo_lerobot_v21_video): 3 cameras, 14-d absolute joint actions, a
++    chunk of 50. Same keys and key order as the RoboTwin chunk-50 config; the grippers are min_max normalised like the
++    joints instead of thresholded: a RoboDojo gripper closed on an object reads 0.2-0.55, which a threshold would split."""
++
++    action_key_dims = {"action.left_joints": 6, "action.right_joints": 6, "action.left_gripper": 1, "action.right_gripper": 1}
++    state_key_dims = {"state.left_joints": 6, "state.right_joints": 6, "state.left_gripper": 1, "state.right_gripper": 1}
++    # the env's (and the dataset's) vector is [left arm 6, left gripper, right arm 6, right gripper]; this index list takes
++    # it to the key order above. The policy server uses it for the raw env states and for the actions it returns.
++    env_vector_order = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 6, 13]
++
++    def transform(self):
++        return ComposedModalityTransform(transforms=[
++            StateActionToTensor(apply_to=self.state_keys),
++            StateActionTransform(apply_to=self.state_keys, normalization_modes={k: "min_max" for k in self.state_keys}),
++            StateActionToTensor(apply_to=self.action_keys),
++            StateActionTransform(apply_to=self.action_keys, normalization_modes={k: "min_max" for k in self.action_keys}),
++        ])
++
++
+ ###########################################################################################
+ 
+ class VLAArenaFrankaDataConfig:
+@@ -1089,6 +1110,7 @@
+     "arx_x5": ArxX5DataConfig(),
+     "robotwin": AgilexDataConfig(),
+     "robotwin50": AgilexData50Config(),
++    "robodojo": RoboDojoDataConfig(),
+     "fourier_gr1_arms_waist": FourierGr1ArmsWaistDataConfig(),
+     "vla_arena_franka": VLAArenaFrankaDataConfig(),
+ 
+--- a/starVLA/dataloader/gr00t_lerobot/datasets.py
++++ b/starVLA/dataloader/gr00t_lerobot/datasets.py
+@@ -1374,7 +1374,31 @@
+         trajectory_id, base_index = self.all_steps[index]
+         raw_data = self.get_step_data(trajectory_id, base_index)
+         data = self.transforms(raw_data)
+-        return self._pack_sample(data)
++        return self.add_reasoning_fields(self._pack_sample(data), trajectory_id, base_index)
++
++    def add_reasoning_fields(self, sample: dict, trajectory_id: int, base_index: int) -> dict:
++        """With data_cfg.reasoning_labels (a .pkl {episode: {"think_u", "think_i", "done_u", "done_i"}} holding one
++        label per frame as indices into the episode's unique strings), add the reasoning fields of this step:
++          thought = the label of frame base_index, "State: ... Done: ... Plan: ..."
++          memory  = what the policy carries in from its previous query: the "Done: ..." line of frame
++                    base_index - reasoning_stride (the executed horizon between two queries) without the "Done: "
++                    prefix and the final period; "nothing" before the first query.
++        Any frame can be sampled. Episodes missing from the labels raise."""
++        path = self.data_cfg.get("reasoning_labels") if self.data_cfg is not None else None
++        if not path:
++            return sample
++        if getattr(self, "_reasoning", None) is None:
++            import pickle
++
++            with open(path, "rb") as f:
++                self._reasoning = pickle.load(f)
++        lab = self._reasoning[int(trajectory_id)]
++        t = min(int(base_index), len(lab["think_i"]) - 1)
++        stride = int(self.data_cfg.get("reasoning_stride", 16))
++        done = lab["done_u"][lab["done_i"][t - stride]] if t >= stride else "Done: nothing."
++        sample["thought"] = lab["think_u"][lab["think_i"][t]]
++        sample["memory"] = done[len("Done: "):].rstrip(".")
++        return sample
+ 
+     def _pack_sample(self, data: dict) -> dict:
+         """Pack transformed modality data into training sample format."""
+@@ -2455,7 +2479,7 @@
+                     
+                 raw_data = dataset.get_step_data(trajectory_id, step)    
+                 data = dataset.transforms(raw_data)
+-                sample = dataset._pack_sample(data)
++                sample = dataset.add_reasoning_fields(dataset._pack_sample(data), trajectory_id, step)
+                 
+                 return sample
+                 
+--- a/starVLA/dataloader/gr00t_lerobot/mixtures.py
++++ b/starVLA/dataloader/gr00t_lerobot/mixtures.py
+@@ -86,6 +86,10 @@
+         ("pick_dataset_name", 1.0, "SO101"),
+     ],
+ 
++    "robodojo": [  # the 35 training tasks x 100 demonstrations, one LeRobot v2.1 dataset
++        ("RoboDojo_lerobot_v21_video", 1.0, "robodojo"),
++    ],
++
+     "arx_x5": [
+         ("arx_x5", 1.0, "arx_x5"),
+     ],
+--- a/starVLA/dataloader/gr00t_lerobot/video.py
++++ b/starVLA/dataloader/gr00t_lerobot/video.py
+@@ -186,7 +186,10 @@
+         try:
+             container = av.open(video_path)
+             stream = container.streams.video[0]
+-            
++            # one decoder thread: an AV1 decoder (RoboDojo's videos) otherwise starts one thread per CPU core in every
++            # data-loader worker, which exhausts memory on machines with many cores
++            stream.codec_context.thread_count = 1
++
+             # Get video properties
+             time_base = float(stream.time_base)
+             fps = float(stream.average_rate) if stream.average_rate else float(stream.guessed_rate)
+--- a/starVLA/training/train_starvla.py
++++ b/starVLA/training/train_starvla.py
+@@ -420,7 +420,8 @@
+             with torch.autocast("cuda", dtype=torch.bfloat16):
+                 output_dict = self.model.forward(batch_vla)
+                 action_loss = output_dict["action_loss"]
+-                total_loss = action_loss
++                # frameworks may add an auxiliary objective (QwenTarFlow reasoning: weighted thought cross-entropy)
++                total_loss = action_loss + output_dict["aux_loss"] if "aux_loss" in output_dict else action_loss
+ 
+             self.accelerator.backward(total_loss)
+ 
+@@ -436,9 +437,10 @@
+             if self.accelerator.sync_gradients:
+                 self.lr_scheduler.step()
+ 
+-        return {
+-            "action_dit_loss": action_loss.item(),
+-        }
++        logs = {"action_dit_loss": action_loss.item()}
++        if "text_loss" in output_dict:
++            logs["text_loss"] = output_dict["text_loss"].item()
++        return logs
+ 
+     def _finalize_training(self):
+         """Training end processing."""
+diff --git a/examples/simBenchmarks/Robocasa_tabletop/eval_files/batch_eval_args.sh b/examples/simBenchmarks/Robocasa_tabletop/eval_files/batch_eval_args.sh
+index 177eb45..d68c8ba 100644
+--- a/examples/simBenchmarks/Robocasa_tabletop/eval_files/batch_eval_args.sh
++++ b/examples/simBenchmarks/Robocasa_tabletop/eval_files/batch_eval_args.sh
+@@ -6,9 +6,10 @@
+ ###########################################################################################
+ # === Please modify the paths to Python executables in conda environments ===
+ 
+-cd ./starVLA
+-starVLA_PYTHON=~/miniconda3/envs/starVLA/bin/python
+-ROBOCASA_PYTHON=~/miniconda3/envs/robocasa/bin/python
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++cd "${SCRIPT_DIR}/../../../.." || exit 1
++starVLA_PYTHON="${STARVLA_PYTHON:-$HOME/miniconda3/envs/starVLA/bin/python}"
++ROBOCASA_PYTHON="${ROBOCASA_PYTHON:-$HOME/miniconda3/envs/robocasa/bin/python}"
+ export PYTHONPATH=$(pwd):${PYTHONPATH}
+ CKPT_DEFAULT="StarVLA/Qwen3-VL-OFT-Robocasa/checkpoints/steps_90000_pytorch_model.pt"
+ 
+@@ -21,8 +22,11 @@ N_ENVS_DEFAULT=1
+ MAX_EPISODE_STEPS_DEFAULT=720
+ N_ACTION_STEPS_DEFAULT=12
+ 
+-BASE_PORT=6398
+-NUM_GPUS=8
++BASE_PORT=${GR1_BASE_PORT:-6398}
++NUM_GPUS=${GR1_NUM_GPUS:-8}
++if ! [[ "$NUM_GPUS" =~ ^[1-9][0-9]*$ ]]; then
++    echo "GR1_NUM_GPUS must be a positive integer" >&2; exit 2
++fi
+ 
+ # Parse command-line arguments
+ CKPT_PATH=${1:-$CKPT_DEFAULT}
+@@ -33,6 +37,15 @@ N_ACTION_STEPS=${4:-$N_ACTION_STEPS_DEFAULT}
+ # (Qwen3-VL-OFT-Robocasa, trained without state input). Pass "" for checkpoints
+ # that consume state (e.g. Qwen3-VL-GR00T-Robocasa-gr1).
+ EXTRA_EVAL_ARGS=${5-"--args.no_send_state"}
++SERVER_ARGS=()
++RUN_SUFFIX=""
++if [[ -n "${6:-}" ]]; then
++    if ! [[ "$6" =~ ^[1-9][0-9]*([.][0-9]+)?$ ]]; then
++        echo "Expected a numeric guidance scale of at least 1" >&2; exit 2
++    fi
++    SERVER_ARGS=(--config_override "framework.action_model.cfg_scale=$6")
++    RUN_SUFFIX="/cfg_$6"
++fi
+ 
+ 
+ echo "=== Evaluation Configuration ==="
+@@ -60,13 +73,13 @@ EvalEnv() {
+     # Save root: parent directory of CKPT_PATH
+     local SAVE_ROOT=$(dirname "$(dirname "$CKPT_PATH")")
+     local ckpt_name=$(basename "$CKPT_PATH" .pt)
+-    local VIDEO_OUT_PATH="${SAVE_ROOT}/videos/${ckpt_name}/n_action_steps_${N_ACTION_STEPS}_max_episode_steps_${MAX_EPISODE_STEPS}_n_envs_${N_ENVS}_${ENV_NAME}"
++    local VIDEO_OUT_PATH="${SAVE_ROOT}/videos/${ckpt_name}${RUN_SUFFIX}/n_action_steps_${N_ACTION_STEPS}_max_episode_steps_${MAX_EPISODE_STEPS}_n_envs_${N_ENVS}_${ENV_NAME}"
+     mkdir -p "${VIDEO_OUT_PATH}"
+ 
+     echo "Launching evaluation | GPU ${GPU_ID} | Port ${PORT} | Env ${ENV_NAME}"
+ 
+     CUDA_VISIBLE_DEVICES=${GPU_ID} \
+-    ${ROBOCASA_PYTHON} examples/simBenchmarks/Robocasa_tabletop/eval_files/simulation_env.py \
++    "${ROBOCASA_PYTHON}" examples/simBenchmarks/Robocasa_tabletop/eval_files/simulation_env.py \
+         --args.env_name "${ENV_NAME}" \
+         --args.port "${PORT}" \
+         --args.n_episodes 50 \
+@@ -116,7 +129,7 @@ ENV_NAMES=(
+ 
+ 
+ 
+-LOG_DIR="${CKPT_PATH}.log/eval_$(date +%Y%m%d_%H%M%S)"
++LOG_DIR="${CKPT_PATH}.log${RUN_SUFFIX}/eval_$(date +%Y%m%d_%H%M%S)"
+ mkdir -p "${LOG_DIR}"
+ 
+ echo "=== Launching Multi-GPU Evaluation ==="
+@@ -129,16 +142,25 @@ echo "Log Directory   : ${LOG_DIR}"
+ # ============================================================
+ 
+ SERVER_PIDS=()
++CLIENT_PIDS=()
++cleanup() {
++    for pid in "${CLIENT_PIDS[@]}" "${SERVER_PIDS[@]}"; do
++        kill "$pid" 2>/dev/null || true
++    done
++}
++trap cleanup EXIT
++trap 'exit 130' INT
++trap 'exit 143' TERM
+ 
+ for GPU_ID in $(seq 0 $((NUM_GPUS - 1))); do
+     PORT=$((BASE_PORT + GPU_ID))
+     echo "Starting policy server | GPU ${GPU_ID} | Port ${PORT}"
+ 
+     CUDA_VISIBLE_DEVICES=${GPU_ID} \
+-    ${starVLA_PYTHON} deployment/model_server/server_policy.py \
++    "${starVLA_PYTHON}" deployment/model_server/server_policy.py \
+         --ckpt_path "${CKPT_PATH}" \
+         --port "${PORT}" \
+-        --use_bf16 \
++        --use_bf16 "${SERVER_ARGS[@]}" \
+         > "${LOG_DIR}/server_gpu${GPU_ID}_port${PORT}.log" 2>&1 &
+ 
+     SERVER_PIDS[$GPU_ID]=$!
+@@ -157,34 +179,16 @@ for ENV_NAME in "${ENV_NAMES[@]}"; do
+     GPU_ID=$((COUNT % NUM_GPUS))
+     PORT=$((BASE_PORT + GPU_ID))
+ 
+-    if (( (COUNT + 1) % NUM_GPUS == 0 )); then
+-        EvalEnv "${GPU_ID}" "${PORT}" "${ENV_NAME}" "${CKPT_PATH}" "${LOG_DIR}" \
+-                "${ROBOCASA_PYTHON}" "${N_ENVS}" "${MAX_EPISODE_STEPS}" "${N_ACTION_STEPS}"
+-    else
+-        EvalEnv "${GPU_ID}" "${PORT}" "${ENV_NAME}" "${CKPT_PATH}" "${LOG_DIR}" \
+-                "${ROBOCASA_PYTHON}" "${N_ENVS}" "${MAX_EPISODE_STEPS}" "${N_ACTION_STEPS}" &
+-    fi
+-
++    EvalEnv "${GPU_ID}" "${PORT}" "${ENV_NAME}" "${CKPT_PATH}" "${LOG_DIR}" \
++            "${ROBOCASA_PYTHON}" "${N_ENVS}" "${MAX_EPISODE_STEPS}" "${N_ACTION_STEPS}" &
++    CLIENT_PIDS+=("$!")
+     COUNT=$((COUNT + 1))
+-
+-    sleep 2
+-done
+-
+-# ============================================================
+-# Step 3: Cleanup
+-# ============================================================
+-
+-# Check if there are still evaluation sim processes running
+-while pgrep -f "examples/simBenchmarks/Robocasa_tabletop/eval_files/simulation_env.py" > /dev/null; do
+-    echo "Waiting for all evaluation environments to finish..."
+-    sleep 30
+-done
+-
+-echo ""
+-echo "Shutting down policy servers..."
+-
+-for PID in "${SERVER_PIDS[@]}"; do
+-    kill "${PID}" 2>/dev/null && echo "Killed server PID ${PID}"
++    if (( COUNT % NUM_GPUS == 0 || COUNT == ${#ENV_NAMES[@]} )); then
++        for pid in "${CLIENT_PIDS[@]}"; do
++            wait "$pid" || { echo "GR1 client failed, see ${LOG_DIR}" >&2; exit 1; }
++        done
++        CLIENT_PIDS=()
++    fi
+ done
+ 
+ echo "=== Evaluation Finished ==="
+diff --git a/examples/simBenchmarks/Robotwin/eval_files/eval.sh b/examples/simBenchmarks/Robotwin/eval_files/eval.sh
+index f2773f7..1712231 100755
+--- a/examples/simBenchmarks/Robotwin/eval_files/eval.sh
++++ b/examples/simBenchmarks/Robotwin/eval_files/eval.sh
+@@ -7,5 +7,5 @@ if [[ $# -lt 6 ]]; then
+ fi
+ 
+ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+-REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
++REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
+ 
+diff --git a/examples/simBenchmarks/Robotwin/eval_files/run_policy_server.sh b/examples/simBenchmarks/Robotwin/eval_files/run_policy_server.sh
+index 06b05d2..f455d01 100755
+--- a/examples/simBenchmarks/Robotwin/eval_files/run_policy_server.sh
++++ b/examples/simBenchmarks/Robotwin/eval_files/run_policy_server.sh
+@@ -2,8 +2,9 @@
+ set -euo pipefail
+ 
+ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+-REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
++REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
+ 
++cd "${REPO_ROOT}"
+ export PYTHONPATH="${REPO_ROOT}:${PYTHONPATH:-}"
+ 
+ if [[ $# -lt 1 ]]; then
