@@ -1,0 +1,62 @@
+# Qwen3-VL-4B as the deep block of a STARFlow policy, trained on RoboTwin 2.0 (aloha-agilex).
+# Launch: bash scripts/train.sh configs/train/qwen_starflow.yaml [--flag value ...]
+# Every key is a train.py flag; command-line flags override this file.
+
+# ---- deep block: the VLM, trained with the rest of the model -------------------
+vlm_path: Qwen/Qwen3-VL-4B-Instruct
+gradient_checkpointing: none    # none | vision | all. Activations per sample: 3.4 / 2.4 / ~0.1 GiB; step time +0 / +30% / +90%
+
+# ---- action chunk ---------------------------------------------------------------
+action_dim: 14                  # [left arm 6, left gripper, right arm 6, right gripper], absolute joint targets
+num_actions: 50                 # H action tokens after the prompt: <sos>, deep_in(u_0), ..., deep_in(u_{H-2})
+
+# ---- shallow flow: unconditioned, autoregressive, alternating direction (113.5 M) -
+shallow_blocks: 3
+shallow_layers: 3               # transformer layers per block
+shallow_hidden: 1024
+shallow_heads: 16
+shallow_use_rope: true          # false: learned absolute position table
+
+# ---- coupling parameterisation (shallow and deep) --------------------------------
+use_softplus: true              # sigma = softplus(raw + c); false: sigma = exp(raw)
+soft_clip: 4.0                  # bound raw scale / shift with c * tanh(out / c); 0 disables
+noise_std: 0.05                 # Gaussian noise on the normalised actions, training only
+skip_loss_above: 1.0e+4         # drop the update when |loss| exceeds this (0 disables)
+
+# ---- observation: no proprioception, current frame of each camera ----------------
+cameras: [head_camera, left_camera, right_camera]
+image_size: [256, 320]          # H W fed to the vision tower (data is 240 x 320) -> 80 tokens per camera
+prompt_template: "{instruction}"
+image_aug: true                 # openvla-oft: random 90%-area crop + colour jitter; centre crop at test time
+
+# ---- data ------------------------------------------------------------------------
+metas_path: data/metas/robotwin_clean.json       # written by scripts/prepare_robotwin.py
+norm_stats_path: norm_stats/robotwin_clean.json
+# splits: [demo_clean, demo_randomized]    # default: every split in the meta file
+# tasks: [stack_blocks_two]                # default: all 50 tasks
+num_workers: 8                  # per process
+
+# ---- optimisation ----------------------------------------------------------------
+batch_size: 4                   # per GPU; see README "Memory and speed" for measured memory usage
+gradient_accumulation_steps: 8  # 4 per GPU x 2 GPUs x 8 accumulation steps = effective batch 64 (openvla-oft: 8 x 8 = 64)
+learning_rate: 1.0e-4           # shallow flow, deep_in, <sos>, deep_head
+vlm_lr_coef: 0.2                # VLM LR = 2e-5 (full fine-tuning; openvla-oft's 5e-4 is a LoRA rate)
+weight_decay: 0.0
+betas: [0.9, 0.95]
+max_grad_norm: 1.0
+freeze_vlm_steps: 0
+
+# ---- schedule (openvla-oft: constant LR, 10x decay late in training) --------------
+iters: 150000                   # optimizer steps
+warmup_steps: 1000              # linear, from 10% of the LR
+lr_schedule: multistep          # multistep | cosine | constant
+num_steps_before_decay: 100000
+
+# ---- logging / checkpoints ---------------------------------------------------------
+log_interval: 100
+sample_interval: 1000           # sample action chunks for 4 training frames and log their error
+save_interval: 2000
+keep_last_ckpts: 5              # a checkpoint is ~18 GB; 0 keeps every one
+keep_every: 20000               # never prune these milestones
+save_optimizer: false           # true: +36 GB in the newest checkpoint for exact resumption
+seed: 0
