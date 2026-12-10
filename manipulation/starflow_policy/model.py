@@ -206,7 +206,7 @@ class QwenStarFlowPolicy(nn.Module):
         # the model then starts as the source. With another action_dim (or other flow sizes) it stays as
         # initialised above and only the VLM is taken. Copying the tensors that still fit, the transformer
         # layers between input and output layers that have to be new, was measured from RoboTwin to the
-        # xArm7 and slows the start: about 200 steps behind a fresh flow after 600 (README).
+        # xArm7 and slows the start: about 200 steps behind a fresh flow after 600.
         self.flow_from_source = None  # None: not built from a source
         if source is not None:
             own = {key: value for key, value in self.state_dict().items() if not key.startswith("vlm.")}
@@ -236,7 +236,7 @@ class QwenStarFlowPolicy(nn.Module):
             # transformers warns that the vision model "does not expose input embeddings"; that concerns
             # adapters behind frozen inputs under reentrant checkpointing. In full fine-tuning the patch
             # embedding is trained; with LoRA it is frozen, but transformers checkpoints non-reentrantly,
-            # so the adapters of the vision blocks still receive their gradients (tests/test_lora.py).
+            # so the adapters of the vision blocks still receive their gradients.
             self.vlm.visual.gradient_checkpointing_enable()
 
     def _embed_prefix(self, input_ids: torch.Tensor, attention_mask: torch.Tensor, images: torch.Tensor) -> Prefix:

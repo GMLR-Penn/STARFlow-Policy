@@ -1,9 +1,11 @@
+# For an environment of manipulation/ alone. The repository's environment (`uv sync` at the root: ../pyproject.toml,
+# ../uv.lock) already has all of this; keep the list there in step with this one.
 # Python 3.10+. Install the PyTorch wheel matching your CUDA driver first.
 torch>=2.5                  # scaled_dot_product_attention returns zeros, not NaN, for fully masked rows (left padding)
 torchvision>=0.20           # colour jitter augmentation
 transformers>=5.0           # Qwen3-VL (Qwen3VLModel, mm_token_type_ids-based M-RoPE); developed with 5.22
                             # (the context policy alone, SmolVLM, also runs on transformers 4.57 and torch 2.4,
-                            #  where it has no padded rows: tests/test_context_*.py pass there)
+                            #  where it has no padded rows)
 accelerate>=1.0
 peft>=0.21                  # LoRA adapters on the VLM (lora_rank > 0); developed with 0.21.3
 safetensors>=0.4
@@ -16,4 +18,3 @@ pillow>=10                  # context policy: the frames are resized as nfvla's 
 pyyaml>=6.0
 tqdm
 wandb                       # optional: enabled when WANDB_API_KEY is set
-pytest>=8

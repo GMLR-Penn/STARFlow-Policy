@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Checks of starflow_infer.py against the repository's own code on the tiny random Qwen3-VL of
-tests/conftest.py (CPU float32; the bf16 loader check uses the GPU when there is one).
+"""Checks of starflow_infer.py against the repository's own code on a tiny random Qwen3-VL
+(CPU float32; the bf16 loader check uses the GPU when there is one).
 
-    $SERVER_PY benchmark/robotwin/smoke/unit_checks.py        (the policy env needs pytest for tests/conftest.py)
+    $SERVER_PY benchmark/robotwin/smoke/unit_checks.py
 
 1. StarFlowRunner.sample   == QwenStarFlowPolicy.sample                    (same z)
 2. StarFlowRunner.nll      == H*D * (0.5 z^2 - logdets) of QwenStarFlowPolicy.encode, same z
@@ -23,17 +23,79 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 BENCH = Path(__file__).resolve().parents[1]
 REPO = BENCH.parents[1]
-for p in (BENCH, REPO, REPO / "tests"):
+for p in (BENCH, REPO):
     sys.path.insert(0, str(p))
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
-from conftest import IMAGE_SIZE, make_images, make_policy, make_prompt  # noqa: E402
 
 from starflow_infer import HostEmbedding, StarFlowRunner, load_model, prepare_images  # noqa: E402
+from starflow_policy import QwenStarFlowPolicy, StarFlowPolicyConfig  # noqa: E402
 from starflow_policy.flow import INV_SOFTPLUS_1  # noqa: E402
 
 torch.manual_seed(0)
+
+# The model of these checks: a random Qwen3-VL small enough for the CPU, with two cameras.
+IMAGE_TOKEN, VISION_START, VISION_END, PAD = 127, 125, 124, 0
+IMAGE_SIZE = (64, 96)  # -> 2 x 3 = 6 image tokens per camera
+NUM_CAMERAS = 2
+TOKENS_PER_IMAGE = (IMAGE_SIZE[0] // 32) * (IMAGE_SIZE[1] // 32)
+
+
+def make_tiny_vlm() -> torch.nn.Module:
+    from transformers import AutoModel
+    from transformers.models.qwen3_vl import Qwen3VLConfig
+
+    config = Qwen3VLConfig(
+        vision_config=dict(
+            depth=3, hidden_size=32, intermediate_size=64, num_heads=2, patch_size=16, spatial_merge_size=2,
+            temporal_patch_size=2, out_hidden_size=64, num_position_embeddings=64, deepstack_visual_indexes=[0, 1],
+        ),
+        text_config=dict(
+            hidden_size=64, intermediate_size=128, num_hidden_layers=3, num_attention_heads=4,
+            num_key_value_heads=2, head_dim=16, vocab_size=128, pad_token_id=PAD,
+            rope_parameters={"rope_type": "default", "rope_theta": 10000.0, "mrope_section": [4, 2, 2]},
+        ),
+        image_token_id=IMAGE_TOKEN, video_token_id=126, vision_start_token_id=VISION_START,
+        vision_end_token_id=VISION_END,
+    )  # fmt: skip
+    return AutoModel.from_config(config)
+
+
+def make_policy(seed: int = 0, **overrides) -> QwenStarFlowPolicy:
+    torch.manual_seed(seed)
+    kwargs = dict(
+        action_dim=4, num_actions=6, shallow_blocks=3, shallow_layers=2, shallow_hidden=32, shallow_heads=4,
+        cameras=["a", "b"], image_size=list(IMAGE_SIZE), noise_std=0.05,
+    )  # fmt: skip
+    kwargs.update(overrides)
+    model = QwenStarFlowPolicy(StarFlowPolicyConfig(**kwargs), vlm=make_tiny_vlm())
+    # the heads are zero-initialised (identity flow); randomise them so the checks exercise real couplings
+    for head in [model.deep_head, *[block.head for block in model.shallow]]:
+        torch.nn.init.normal_(head.linear.weight, std=0.05)
+        torch.nn.init.normal_(head.linear.bias, std=0.05)
+    return model.eval()
+
+
+def make_prompt(instruction_lengths: list[int], pad_to: int | None = None) -> dict[str, torch.Tensor]:
+    """Left-padded prompts ``[cam 0][cam 1][instruction]`` with random instruction tokens."""
+    generator = torch.Generator().manual_seed(1)
+    rows = []
+    for length in instruction_lengths:
+        vision = ([VISION_START] + [IMAGE_TOKEN] * TOKENS_PER_IMAGE + [VISION_END]) * NUM_CAMERAS
+        rows.append(vision + torch.randint(1, 100, (length,), generator=generator).tolist())
+    width = max(len(r) for r in rows) if pad_to is None else pad_to
+    input_ids = torch.full((len(rows), width), PAD, dtype=torch.long)
+    attention_mask = torch.zeros((len(rows), width), dtype=torch.long)
+    for i, row in enumerate(rows):
+        input_ids[i, width - len(row) :] = torch.tensor(row)
+        attention_mask[i, width - len(row) :] = 1
+    return {"input_ids": input_ids, "attention_mask": attention_mask}
+
+
+def make_images(batch: int, seed: int = 2) -> torch.Tensor:
+    generator = torch.Generator().manual_seed(seed)
+    return torch.randint(0, 256, (batch, NUM_CAMERAS, 3, *IMAGE_SIZE), generator=generator, dtype=torch.uint8)
 
 
 def runner_for(model, **kwargs) -> StarFlowRunner:

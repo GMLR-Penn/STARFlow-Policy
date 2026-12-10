@@ -19,7 +19,7 @@ One request = one observation -> one chunk of 10 end-effector delta actions:
 ``--precision bf16`` (default) samples and scores under bf16 autocast, as nfvla's server did; ``fp32`` is
 exact. Under bf16 this server is close to nfvla's, not equal: nfvla rounded the VLM's weights to bf16 when
 it loaded them and ran the flow's output layers in bf16, here the weights stay float32 and the output
-layers run in float32 (README.md).
+layers run in float32.
 
 The latent of request ``n`` is ``torch.Generator().manual_seed(seed * 1_000_003 + n)``.
 

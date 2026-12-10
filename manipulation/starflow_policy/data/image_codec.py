@@ -10,7 +10,7 @@ and ``XPolicyLab.utils.process_data``):
   ``XPL-RGB1``. ``cv2.imdecode`` returns BGR and needs one swap.
 
 This is a compact port of that decoder for single buffers; the marker walk is
-the same. ``tests/test_data.py`` compares it with the reference implementation.
+the same.
 """
 
 from __future__ import annotations

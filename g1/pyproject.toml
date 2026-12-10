@@ -3,11 +3,11 @@ name = "starflow-g1"
 version = "0.1.0"
 description = "TarFlow / STARFlow policies for the Unitree G1, on SuperMimic"
 requires-python = ">=3.11"
-# No dependencies of its own: install into SuperMimic's environment (thirdparty/SuperMimic-Repro-Sim2Real),
-# which provides torch, mujoco and the supermimic package. See README.md.
+# No dependencies of its own: the repository's environment (../pyproject.toml, `uv sync` at the repository root)
+# installs it next to SuperMimic and provides torch, mujoco, transformers and the supermimic package. See README.md.
 dependencies = []
 
-# Not a uv project of its own: `uv run` here uses the active (SuperMimic) environment and writes no .venv or uv.lock.
+# Not a uv project of its own: `uv run` here uses the repository's .venv and writes no .venv or uv.lock.
 [tool.uv]
 managed = false
 

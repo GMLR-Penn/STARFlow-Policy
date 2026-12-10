@@ -58,7 +58,7 @@ print(f"python {sys.version.split()[0]}, torch {torch.__version__} (cuda availab
 assert torch.cuda.is_available(), "torch does not see a GPU"
 EOF
     )"; then ok "$out"; else bad "$(echo "$out" | tail -3)"; echo "        -> $SERVER_PY -m pip install -r benchmark/robotwin/requirements.txt"; fi
-    for extra in h5py pytest; do
+    for extra in h5py; do
         "$SERVER_PY" -c "import $extra" 2> /dev/null || note "$extra is not installed in the policy env: only the smoke checks that use it are affected"
     done
 else

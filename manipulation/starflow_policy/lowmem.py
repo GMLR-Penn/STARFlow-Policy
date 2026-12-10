@@ -12,7 +12,7 @@ With ``vlm_precision="bf16"`` the weights and biases of the VLM's Linear / Conv 
 (8.7 GB on the GPU for that checkpoint) and the VLM has to run under bf16 autocast. Every other parameter
 (norm gains, position tables, the shallow flow, ``deep_in``, ``<sos>``, ``deep_head``) stays float32. Those
 are the numerics of bf16 autocast over float32 weights, which casts exactly those weights at every call:
-``StarFlowPolicy(precision="bf16")`` samples the same actions from either loader (tests/test_lowmem.py).
+``StarFlowPolicy(precision="bf16")`` samples the same actions from either loader.
 
 The token-embedding table (389 M parameters of Qwen3-VL-4B, lookups only) is kept in host memory in float32,
 mapped from the weights file, which therefore must not be overwritten while the model is in use.

@@ -12,4 +12,3 @@ opencv-python-headless>=4.9     # 5.0.0.93; JPEG round trip, crop, resize
 msgpack                         # 1.2.4; wire format
 websockets>=12                  # 17.4; policy server
 h5py>=3.10                      # 3.16.0; smoke/teacher_forced.py and check 7 of smoke/unit_checks.py
-pytest>=8                       # 9.2.0; smoke/unit_checks.py imports tests/conftest.py

@@ -4,7 +4,6 @@ The stock ``Qwen3VLProcessor`` resizes every image on the CPU and expands the
 image placeholders per call. Here all cameras share one fixed resolution, so the
 prompt layout is known up front and the pixel pipeline (normalise + patchify)
 is a few tensor ops that run on the GPU inside the model.
-``tests/test_processor.py`` checks both against the stock processor.
 
 Sequence layout (left-padded so the action tokens of every sample line up)::
 
