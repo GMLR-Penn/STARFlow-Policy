@@ -27,9 +27,9 @@ import torch.distributed as dist
 import torch.nn as nn
 import tyro
 
-from supermimic.vla.model import LADDER, checkpoint_order
-from supermimic.vla.seq_data import ClipStore, ClipTexts, QwenText, SeqPacker, pad_texts
-from supermimic.vla.seq_model import SeqTarFlowVLA, SeqVLAConfig, block_mask
+from starflow_g1.model import LADDER, checkpoint_order
+from starflow_g1.seq_data import ClipStore, ClipTexts, QwenText, SeqPacker, pad_texts
+from starflow_g1.seq_model import SeqTarFlowVLA, SeqVLAConfig, block_mask
 
 
 def action_name(clip: str) -> str:

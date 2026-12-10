@@ -9,13 +9,18 @@ from pathlib import Path
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 
+# SuperMimic's scene builder is a script of the checkout under thirdparty/ (a git submodule of this repository)
+_SUPERMIMIC_SCRIPTS = Path(__file__).resolve().parents[3] / "thirdparty" / "SuperMimic-Repro-Sim2Real" / "scripts"
+if not (_SUPERMIMIC_SCRIPTS / "render_video.py").is_file():
+    raise ModuleNotFoundError(f"{_SUPERMIMIC_SCRIPTS / 'render_video.py'} not found: run `git submodule update --init --recursive`")
+sys.path.insert(0, str(_SUPERMIMIC_SCRIPTS))
+
 import imageio.v2 as imageio
 import mujoco
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from render_video import build_scene  # noqa: E402, F401  (the repository's scene builder, re-exported)
+from render_video import build_scene  # noqa: E402, F401  (SuperMimic's scene builder, re-exported)
 
 BLUE = (0.35, 0.60, 1.00, 1.0)
 

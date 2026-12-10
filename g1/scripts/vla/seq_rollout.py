@@ -22,13 +22,13 @@ import tyro
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from render import BLUE, build_scene, ref_qpos, render  # noqa: E402
 
+from starflow_g1.model import checkpoint_order  # noqa: E402
+from starflow_g1.obs import STATE_DIM, newest_frame_index  # noqa: E402
+from starflow_g1.seq_data import QwenText  # noqa: E402
+from starflow_g1.seq_model import SeqTarFlowVLA, SeqVLAConfig  # noqa: E402
 from supermimic.envs import SuperMimicEnvCfgArgs, make_env  # noqa: E402
 from supermimic.envs.mdp.motion_library import discover_npz  # noqa: E402
 from supermimic.kinematics.rotations import projected_gravity  # noqa: E402
-from supermimic.vla.obs import STATE_DIM, newest_frame_index  # noqa: E402
-from supermimic.vla.seq_data import QwenText  # noqa: E402
-from supermimic.vla.model import checkpoint_order  # noqa: E402
-from supermimic.vla.seq_model import SeqTarFlowVLA, SeqVLAConfig  # noqa: E402
 
 
 @torch.no_grad()

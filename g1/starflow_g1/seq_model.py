@@ -31,7 +31,7 @@ import torch.nn.functional as F
 from torch import Tensor
 from torch.nn.attention.flex_attention import BlockMask, create_block_mask, flex_attention
 
-from supermimic.vla.model import HEAD_DIM, AffineHead, Layer, VLAConfig, apply_rope, guided, make_shallow_blocks, resolve_shallow_order
+from starflow_g1.model import HEAD_DIM, AffineHead, Layer, VLAConfig, apply_rope, guided, make_shallow_blocks, resolve_shallow_order
 
 LOG_2PI = math.log(2 * math.pi)
 TEXT, STATE, ACTION, PAD = 0, 1, 2, 3

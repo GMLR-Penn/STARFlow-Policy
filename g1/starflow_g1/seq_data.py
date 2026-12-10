@@ -17,7 +17,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from supermimic.vla.seq_model import ACTION, PAD, STATE, TEXT, SeqVLAConfig
+from starflow_g1.seq_model import ACTION, PAD, STATE, TEXT, SeqVLAConfig
 
 
 class ClipStore:

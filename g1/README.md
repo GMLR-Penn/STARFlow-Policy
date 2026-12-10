@@ -9,7 +9,7 @@ Both are behaviour-cloned from the SuperMimic tracker, which serves as the data 
 in simulation with noise and domain randomization, and the student learns its actions from a reduced observation.
 
 ```
-src/supermimic/vla/
+starflow_g1/
   model.py        flow blocks (layer, affine head, AF block) and the 3-point policy TarFlowVLA
   goal3.py        the 3-point targets (27-d per frame, in the robot's current pelvis heading frame)
   obs.py          the tracker's observation layout (93-d frame; the first 64 dims = proprio state without the last action)
@@ -26,18 +26,35 @@ scripts/text/     human descriptions + measured motion facts -> generated captio
 
 ## Install
 
-Copy `src/` and `scripts/` over a checkout of
-[SuperMimic-Repro-Sim2Real](https://github.com/NJU-R-L-Group-Embodied-Lab/SuperMimic-Repro-Sim2Real) (written against
-commit `f8f60d7`) and follow that repository's setup (environment, retargeted BONES-SEED clips under
-`data/npz/bones_seed`, a trained tracker checkpoint). The policies use its simulator, motion library, tracker and
-`scripts/render_video.py`; the model files themselves need only PyTorch. All commands below run from the repository root.
+SuperMimic is a git submodule of this repository:
+[`thirdparty/SuperMimic-Repro-Sim2Real`](https://github.com/NJU-R-L-Group-Embodied-Lab/SuperMimic-Repro-Sim2Real)
+at commit `f8f60d7`. Clone with `git clone --recursive`, or run `git submodule update --init --recursive` in an
+existing clone. The policies use its simulator, motion library, tracker and `scripts/render_video.py`; the model files
+themselves need only PyTorch.
 
-For the text policy, add Transformers to the SuperMimic environment for the frozen Qwen3 encoder. Caption generation
-and paraphrasing run in a separate vLLM environment, which can use its own CUDA and PyTorch versions.
+First set SuperMimic up inside the submodule, following its README: the environment (`uv sync`), the retargeted
+BONES-SEED clips under `data/npz/bones_seed`, and a trained tracker. Its commands run from
+`thirdparty/SuperMimic-Repro-Sim2Real`; the tracker's checkpoints are written to its `logs/<run>/`, and one of them is
+the `--ckpt` of the data step below.
+
+Then add this package to that environment, with Transformers for the frozen Qwen3 encoder of the text policy, and link
+SuperMimic's data folder into `g1/`. From the repository root:
 
 ```bash
-source .venv/bin/activate
-uv pip install --python .venv/bin/python 'transformers~=4.57.0'
+uv pip install --python thirdparty/SuperMimic-Repro-Sim2Real/.venv/bin/python -e g1 'transformers~=4.57.0'
+source thirdparty/SuperMimic-Repro-Sim2Real/.venv/bin/activate
+cd g1
+ln -s ../thirdparty/SuperMimic-Repro-Sim2Real/data data
+```
+
+All commands below run from `g1/`. `uv sync` and `uv run` inside the submodule bring its environment back to
+SuperMimic's lock file: `uv sync` removes this package and Transformers, and `uv run` restores the pinned
+`huggingface-hub`, which is newer than Transformers 4.57 accepts. Repeat the first line after either, or run
+SuperMimic's commands with `uv run --no-sync`.
+
+Caption generation and paraphrasing run in a separate vLLM environment, which can use its own CUDA and PyTorch versions.
+
+```bash
 uv venv --python 3.12 .venv-caption
 uv pip install --python .venv-caption/bin/python vllm tyro
 ```

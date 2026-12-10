@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from supermimic.vla.goal3 import goal3w_features
+from starflow_g1.goal3 import goal3w_features
 
 
 class Goal3Windows:
