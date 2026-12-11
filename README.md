@@ -219,18 +219,18 @@ This code is released under the [MIT License](LICENSE). Third-party components k
 their own terms: SuperMimic under `thirdparty/` has its own license, and the pretrained vision-language models are
 subject to the licenses on their model cards.
 
-<!-- Citation is hidden for now. To restore: replace the arXiv placeholder, remove the two comment markers,
-     and add the Citation link back to the navigation row under the authors.
+
 
 ## Citation
 
 ```bibtex
-@article{deng2026starflowpolicy,
-  title   = {STARFlow Policy: Learning Robot Actions with Normalizing Flows},
-  author  = {Deng, Ruichen and Tong, Mutian and Zhao, Qinyu and Dong, Wanxi and Park, Yong-Hyun and
-             Zheng, Liang and Liu, Lingjie and Gu, Jiatao},
-  journal = {arXiv preprint arXiv:XXXX.XXXXX},
-  year    = {2026}
+@misc{deng2026starflowpolicy,
+      title={STARFlow Policy: Learning Robot Actions with Normalizing Flows},
+      author={Ruichen Deng and Mutian Tong and Qinyu Zhao and Wanxi Dong and Yong-Hyun Park and Liang Zheng and Lingjie Liu and Jiatao Gu},
+      year={2026},
+      eprint={2612.16334},
+      archivePrefix={arXiv},
+      primaryClass={cs.RO},
+      url={https://arxiv.org/abs/2612.16334},
 }
 ```
--->
