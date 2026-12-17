@@ -13,7 +13,7 @@ import numpy as np
 import torch
 import tyro
 
-from supermimic.vla.obs import STATE_DIM
+from starflow_g1.obs import STATE_DIM
 
 
 def main(dirs: list[Path], out: Path, shards: str = "shard_*_pass0.pt") -> None:

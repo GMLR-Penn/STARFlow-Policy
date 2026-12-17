@@ -21,10 +21,10 @@ from pathlib import Path
 import torch
 import tyro
 
+from starflow_g1.obs import newest_frame_index
 from supermimic.envs import SuperMimicEnvCfgArgs, make_env
 from supermimic.envs.mdp.motion_library import discover_npz
 from supermimic.eval.benchmark import load_policy_from_checkpoint
-from supermimic.vla.obs import newest_frame_index
 
 
 @torch.no_grad()

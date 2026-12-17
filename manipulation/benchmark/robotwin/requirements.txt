@@ -1,0 +1,14 @@
+# Policy env of the RoboTwin benchmark (the python behind SERVER_PY; benchmark/robotwin/setup_env.sh installs this into
+# benchmark/robotwin/env). An env that already trains this repository only needs msgpack and websockets on top.
+# In the comments: the versions the published numbers were produced with (python 3.11.18).
+# Install a PyTorch wheel matching the CUDA driver first if the default one does not (TORCH_INDEX_URL).
+torch>=2.5                      # 2.15.0 (cu132)
+transformers>=5.0               # 5.22.2; Qwen3-VL
+accelerate>=1.0                 # 1.15.0; tensor-by-tensor checkpoint loading
+safetensors>=0.4                # 0.8.0
+tokenizers                      # 0.23.3
+numpy                           # 2.4.6
+opencv-python-headless>=4.9     # 5.0.0.93; JPEG round trip, crop, resize
+msgpack                         # 1.2.4; wire format
+websockets>=12                  # 17.4; policy server
+h5py>=3.10                      # 3.16.0; smoke/teacher_forced.py and check 7 of smoke/unit_checks.py

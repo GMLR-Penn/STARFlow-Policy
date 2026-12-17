@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv*/
+
+# outputs: training runs, logs, experiment folders, Weights & Biases
+runs/
+logs/
+experiments/
+wandb/
+
+# datasets (g1/data is a link to the SuperMimic checkout's data folder)
+/manipulation/data/
+/g1/data
+
+# local settings and secrets
+*.env
+
+# weights and tensors
+*.pt
+*.safetensors
+
+# manipulation: the benchmark's simulator environment, deployment scratch files
+/manipulation/benchmark/robotwin/env/
+/manipulation/deploy-xarm/**/camera_check.png

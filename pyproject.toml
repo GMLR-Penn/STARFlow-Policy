@@ -1,0 +1,61 @@
+# One environment for both parts of this repository. `uv sync` at the repository root creates .venv with
+#   g1/            SuperMimic (the submodule under thirdparty/) and the starflow_g1 package, both editable
+#   manipulation/  what its trainer, checks and policy servers import (the code runs from that directory)
+# at the versions pinned in uv.lock. See "Installation" in README.md.
+#
+# uv.lock is SuperMimic's own lock file (thirdparty/SuperMimic-Repro-Sim2Real/uv.lock) with the packages of
+# manipulation/ added: after moving the submodule to another commit, copy its uv.lock here and run `uv lock`,
+# which keeps the versions already in the file.
+[project]
+name = "starflow-policy-env"
+version = "0.1.0"
+description = "The Python environment of STARFlow-Policy: manipulation/ and g1/ (on SuperMimic)"
+requires-python = ">=3.12,<3.13"        # SuperMimic's range
+dependencies = [
+    # --- g1/ ---
+    # SuperMimic brings torch (the CUDA 13.0 build), mujoco, mujoco-warp, warp, mjlab, tyro and pandas:
+    # see its pyproject.toml
+    "supermimic",
+    "starflow-g1",
+    "imageio",                      # scripts/vla/render.py
+    "imageio-ffmpeg",               #   writes mp4
+    # --- manipulation/ (requirements.txt of that directory; keep the two lists in step) ---
+    "torch>=2.5",
+    "torchvision>=0.20",
+    "transformers>=5.0",            # Qwen3-VL; g1's frozen Qwen3 text encoder loads with it too
+    "accelerate>=1.0",
+    "peft>=0.21",
+    "safetensors>=0.4",
+    "huggingface_hub>=1.0",
+    "tokenizers",
+    "numpy",
+    "h5py>=3.10",
+    "opencv-python-headless>=4.9",  # cv2 without the GUI libraries, which nothing here uses
+    "pillow>=10",
+    "pyyaml>=6.0",
+    "tqdm",
+    "wandb",
+    # policy servers: benchmark/robotwin, benchmark/libero, deploy-xarm/policy_server.py
+    "websockets>=15",
+    "msgpack>=1.0",
+]
+
+# Not a package: nothing of this directory is installed, only the dependencies above.
+[tool.uv]
+package = false
+
+# SuperMimic is a workspace member, so that `uv run` inside the submodule uses this environment and this lock
+# file, and its own sources (the pinned mjlab commit, the PyTorch and NVIDIA indexes) apply here unchanged.
+[tool.uv.workspace]
+members = ["thirdparty/SuperMimic-Repro-Sim2Real"]
+
+[tool.uv.sources]
+supermimic = { workspace = true }
+starflow-g1 = { path = "g1", editable = true }
+# from the index SuperMimic takes torch from, so that the two are built for the same CUDA
+torchvision = { index = "pytorch-cu130", marker = "sys_platform != 'darwin'" }
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true

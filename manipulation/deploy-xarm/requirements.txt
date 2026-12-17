@@ -1,0 +1,10 @@
+# Robot-side client environment.
+numpy
+opencv-python-headless      # or opencv-python
+xarm-python-sdk>=1.17
+websockets>=15              # sync client / server with ping_interval
+msgpack>=1.0
+# Not from pip:
+#   pyzed    the ZED SDK's Python API (python /usr/local/zed/get_python_api.py). The SDK puts it into the
+#            per-user site-packages of the system Python 3.12; cameras.py finds it there.
+#   ffmpeg   on the PATH; decodes the GoPro's stream.

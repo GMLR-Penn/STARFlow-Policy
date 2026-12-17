@@ -1,0 +1,3 @@
+[submodule "thirdparty/SuperMimic-Repro-Sim2Real"]
+	path = thirdparty/SuperMimic-Repro-Sim2Real
+	url = https://github.com/NJU-R-L-Group-Embodied-Lab/SuperMimic-Repro-Sim2Real.git

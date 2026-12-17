@@ -17,13 +17,13 @@ from pathlib import Path
 import torch
 import tyro
 
+from starflow_g1.goal3 import BODIES, goal3w_features, world_points
+from starflow_g1.model import TarFlowVLA, VLAConfig, checkpoint_order
+from starflow_g1.obs import unflatten_history
 from supermimic.envs import SuperMimicEnvCfgArgs, make_env
 from supermimic.envs.mdp.motion_library import discover_npz
 from supermimic.envs.tracking_env_cfg import TRACKED_BODIES
 from supermimic.kinematics.rotations import heading_yaw, projected_gravity, wrap_to_pi
-from supermimic.vla.goal3 import BODIES, goal3w_features, world_points
-from supermimic.vla.model import TarFlowVLA, VLAConfig, checkpoint_order
-from supermimic.vla.obs import unflatten_history
 
 B_PELVIS = TRACKED_BODIES.index("pelvis")
 B3 = tuple(TRACKED_BODIES.index(n) for n in BODIES)

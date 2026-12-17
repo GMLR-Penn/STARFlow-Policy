@@ -23,8 +23,8 @@ import torch.distributed as dist
 import tyro
 from torch import nn
 
-from supermimic.vla.data import Goal3Windows
-from supermimic.vla.model import LADDER, TarFlowVLA, VLAConfig, checkpoint_order
+from starflow_g1.data import Goal3Windows
+from starflow_g1.model import LADDER, TarFlowVLA, VLAConfig, checkpoint_order
 
 
 class NLL(nn.Module):

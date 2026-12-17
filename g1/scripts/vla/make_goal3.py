@@ -1,6 +1,6 @@
 """3-point world table for a BC shard: per recorded step (clip, frame) of the reference motion, the virtual head point
 (torso_link origin + 0.4 m along the torso z-axis, with the torso orientation), left_wrist_yaw_link and
-right_wrist_yaw_link: position + quaternion in the clip's world frame -> 21 floats (see supermimic.vla.goal3).
+right_wrist_yaw_link: position + quaternion in the clip's world frame -> 21 floats (see starflow_g1.goal3).
 Written in the shard's ORIGINAL row order as <shard dir>/goal3w_<shard>.pt, so the loader applies the same keep / sort
 as for obs / actions.
 
